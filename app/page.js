@@ -1,201 +1,570 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
-import { kind, CATS } from '@/lib/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import CreateFolderModal from '@/components/CreateFolderModal';
+import DeleteConfirmationModal from '@/components/DeleteConfirmationModal';
+import FileCardList from '@/components/FileCard';
+import FileTable from '@/components/FileTable';
+import FileToolbar from '@/components/FileToolbar';
+import { CloudUploadIcon } from '@/components/Icons';
+import MobileHeader from '@/components/MobileHeader';
+import PrivateLoginModal from '@/components/PrivateLoginModal';
+import RenameModal from '@/components/RenameModal';
+import Sidebar from '@/components/Sidebar';
+import StorageTracker from '@/components/StorageTracker';
+import Toast from '@/components/Toast';
+import UploadModal from '@/components/UploadModal';
+import UploadQueue from '@/components/UploadQueue';
+import WorkspaceHeader from '@/components/WorkspaceHeader';
+import { joinKey } from '@/lib/format';
 
-const LIMIT = 10e9; // B2 free storage
-const fmt = n => (n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil((n || 0) / 1e3) + ' KB');
-const post = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json().catch(() => ({})));
-const join = (...p) => p.filter(Boolean).join('/');
-
-const P = {
-  globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
-  lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
-  search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></>,
-  upload: <path d="M12 16V4m0 0L8 8m4-4l4 4M4 20h16" />,
-  plus: <path d="M12 5v14M5 12h14" />,
-  out: <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10" />,
-};
-const Svg = ({ n }) => (
-  <svg className="si" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{P[n]}</svg>
-);
-
-function FileIcon({ name }) {
-  const { label, color } = kind(name);
-  return (
-    <svg className="ico" viewBox="0 0 32 40" aria-hidden="true">
-      <path d="M5 1h15l9 9v27a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2z" fill={color} />
-      <path d="M20 1l9 9h-7a2 2 0 0 1-2-2z" fill="#fff" opacity=".4" />
-      <text x="16" y="29" textAnchor="middle" fontSize={label.length > 3 ? 7 : 9} fontWeight="700" fill="#fff" fontFamily="system-ui, sans-serif">{label}</text>
-    </svg>
-  );
-}
-const FolderIcon = () => (
-  <svg className="ico" viewBox="0 0 32 40" aria-hidden="true">
-    <path d="M2 11a3 3 0 0 1 3-3h7l3 3h12a3 3 0 0 1 3 3v15a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="#5B6B85" />
-    <path d="M2 16h28v13a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="#7F8FAA" />
-  </svg>
-);
+const post = (url, body) =>
+  fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json().catch(() => ({})));
 
 export default function Files() {
+  const [dark, setDark] = useState(false);
   const [authed, setAuthed] = useState(false);
   const [space, setSpace] = useState('public');
   const [path, setPath] = useState('');
   const [q, setQ] = useState('');
   const [data, setData] = useState({ files: [], folders: [] });
   const [usage, setUsage] = useState({});
-  const [msg, setMsg] = useState('');
-  const [asking, setAsking] = useState(false);
+  const [toast, setToast] = useState('');
+
+  // Drag state: internal row drag vs external file drop
   const [drag, setDrag] = useState(null);
-  const [hot, setHot] = useState(null);
+  const [hotFolder, setHotFolder] = useState(null);
+  const [externalDrag, setExternalDrag] = useState(false);
+  const dragDepth = useRef(0);
+
+  // Modals
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [modalBusy, setModalBusy] = useState(false);
+  const [modalError, setModalError] = useState('');
+
+  // Upload queue (shared between UploadModal and inline workspace drop queue)
+  const [uploadQueue, setUploadQueue] = useState([]);
+  const [showInlineQueue, setShowInlineQueue] = useState(false);
+  const uploadSeq = useRef(0);
+
+  // Sync theme state on mount (head script in layout.js already set .dark before paint)
+  useEffect(() => {
+    setDark(document.documentElement.classList.contains('dark'));
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setDark(prev => {
+      const next = !prev;
+      document.documentElement.classList.toggle('dark', next);
+      try {
+        localStorage.setItem('theme', next ? 'dark' : 'light');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/list?space=${space}&path=${encodeURIComponent(path)}&q=${encodeURIComponent(q)}`);
-    if (r.status === 401) { setAuthed(false); setSpace('public'); setPath(''); return; }
+    if (r.status === 401) {
+      setAuthed(false);
+      setSpace('public');
+      setPath('');
+      return;
+    }
     if (r.ok) setData(await r.json());
   }, [space, path, q]);
-  const loadUsage = useCallback(async fresh => setUsage(await (await fetch('/api/usage' + (fresh ? '?fresh=1' : ''))).json()), []);
 
-  useEffect(() => { fetch('/api/me').then(r => r.json()).then(d => setAuthed(d.authed)); loadUsage(); }, [loadUsage]);
-  useEffect(() => { const t = setTimeout(load, q ? 300 : 0); return () => clearTimeout(t); }, [load, q]);
-  useEffect(() => { if (!msg || asking) return; const t = setTimeout(() => setMsg(''), 3500); return () => clearTimeout(t); }, [msg, asking]);
+  const loadUsage = useCallback(async fresh => {
+    const r = await fetch('/api/usage' + (fresh ? '?fresh=1' : ''));
+    if (r.ok) setUsage(await r.json());
+  }, []);
 
-  const go = s => { setSpace(s); setPath(''); setQ(''); };
-  const refresh = () => { load(); loadUsage(true); };
-  async function op(body) { const r = await post('/api/manage', body); if (r.error) setMsg(r.error); refresh(); }
+  useEffect(() => {
+    fetch('/api/me').then(r => r.json()).then(d => setAuthed(!!d.authed)).catch(() => {});
+    loadUsage();
+  }, [loadUsage]);
 
-  async function signIn(e) {
-    e.preventDefault();
-    const r = await fetch('/api/login', { method: 'POST', body: JSON.stringify({ password: e.target.p.value }) });
-    if (r.ok) { setAuthed(true); setAsking(false); setMsg(''); go('private'); } else setMsg('Wrong password');
-  }
-  async function signOut() { await fetch('/api/logout', { method: 'POST' }); setAuthed(false); go('public'); }
+  useEffect(() => {
+    const t = setTimeout(load, q ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [load, q]);
 
-  async function upload(list) {
-    for (const f of list) {
-      setMsg(`Uploading ${f.name}...`);
-      const { url } = await post('/api/upload-url', { space, path, name: f.name, type: f.type });
-      const p = url && (await fetch(url, { method: 'PUT', body: f, headers: { 'Content-Type': f.type || 'application/octet-stream' } }));
-      if (!p || !p.ok) { setMsg(`Upload failed for ${f.name}. Check the bucket CORS rules.`); return; }
-    }
-    setMsg('Upload finished');
-    refresh();
-  }
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
 
-  const mkdir = () => { const name = prompt('Folder name'); if (name) op({ action: 'mkdir', space, path, name }); };
-  const rename = (key, folder) => {
-    const old = key.split('/').pop();
-    const n = prompt('New name', old);
-    if (n && n !== old) op({ action: 'move', from: key, to: key.slice(0, key.lastIndexOf('/') + 1) + n, folder });
-  };
-  const flip = (key, folder) => op({ action: 'move', from: key, to: (space === 'public' ? 'private/' : 'public/') + key.split('/').slice(1).join('/'), folder });
-  const del = (key, folder) => confirm(`Delete ${key.split('/').pop()}${folder ? ' and everything in it' : ''}?`) && op({ action: 'delete', key, folder });
-  async function link(key) {
-    const pub = key.startsWith('public/');
-    const l = pub ? `${location.origin}/f/${encodeURI(key)}?inline` : (await post('/api/manage', { action: 'share', key })).link;
-    await navigator.clipboard.writeText(l);
-    setMsg(pub ? 'Public link copied' : 'Link copied, valid for 24 hours');
-  }
-  const drop = folder => {
-    if (drag) {
-      const dest = join(space, path, folder, drag.key.split('/').pop());
-      if (dest !== drag.key) op({ action: 'move', from: drag.key, to: dest, folder: drag.folder });
-    }
-    setDrag(null); setHot(null);
+  const go = s => {
+    setSpace(s);
+    setPath('');
+    setQ('');
   };
 
-  const crumbs = path.split('/').filter(Boolean);
-  const used = usage.total || 0;
-  const acts = (key, folder) => (
-    <td className="acts">
-      {!folder && <><a className="btn" href={`/f/${encodeURI(key)}`}>Download</a><button onClick={() => link(key)}>Copy link</button></>}
-      {authed && <>
-        <button onClick={() => rename(key, folder)}>Rename</button>
-        <button onClick={() => flip(key, folder)}>Make {space === 'public' ? 'private' : 'public'}</button>
-        <button className="del" onClick={() => del(key, folder)}>Delete</button>
-      </>}
-    </td>
+  const refresh = useCallback(() => {
+    load();
+    loadUsage(true);
+  }, [load, loadUsage]);
+
+  const handleSelectSpace = s => {
+    if (s === 'private' && !authed) {
+      setLoginError('');
+      setLoginOpen(true);
+      return;
+    }
+    go(s);
+  };
+
+  async function handleSignIn(password) {
+    setLoginBusy(true);
+    setLoginError('');
+    try {
+      const r = await fetch('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ password }),
+      });
+      if (r.ok) {
+        setAuthed(true);
+        setLoginOpen(false);
+        setLoginError('');
+        go('private');
+      } else {
+        setLoginError('Incorrect password. Check your key and try again.');
+      }
+    } catch {
+      setLoginError('Unable to reach the server. Please try again.');
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function handleSignOut() {
+    await fetch('/api/logout', { method: 'POST' });
+    setAuthed(false);
+    go('public');
+  }
+
+  const updateQueueItem = useCallback((id, patch) => {
+    setUploadQueue(prev => prev.map(item => (item.id === id ? { ...item, ...patch } : item)));
+  }, []);
+
+  const uploadSingle = useCallback(
+    async item => {
+      const { id, file, targetSpace, targetPath } = item;
+      updateQueueItem(id, { status: 'uploading', loaded: 0, pct: 0, error: '' });
+
+      try {
+        const { url, error } = await post('/api/upload-url', {
+          space: targetSpace,
+          path: targetPath,
+          name: file.name,
+          type: file.type,
+        });
+
+        if (!url) {
+          updateQueueItem(id, {
+            status: 'error',
+            error: error || `Could not get upload URL for ${file.name}.`,
+          });
+          return;
+        }
+
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('PUT', url);
+          xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+          xhr.upload.onprogress = evt => {
+            if (evt.lengthComputable && evt.total > 0) {
+              const pct = Math.min(100, Math.round((evt.loaded / evt.total) * 100));
+              updateQueueItem(id, { loaded: evt.loaded, pct });
+            }
+          };
+
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve();
+            } else {
+              reject(new Error(`Upload failed (${xhr.status}). Check the bucket CORS rules.`));
+            }
+          };
+
+          xhr.onerror = () => {
+            reject(new Error(`Upload failed for ${file.name}. Check the bucket CORS rules.`));
+          };
+
+          xhr.onabort = () => {
+            reject(new Error('Upload aborted.'));
+          };
+
+          xhr.send(file);
+        });
+
+        updateQueueItem(id, { status: 'done', loaded: file.size, pct: 100, error: '' });
+        refresh();
+      } catch (err) {
+        updateQueueItem(id, {
+          status: 'error',
+          error: err?.message || `Upload failed for ${file.name}.`,
+        });
+      }
+    },
+    [refresh, updateQueueItem]
   );
 
+  const enqueueFiles = useCallback(
+    (fileList, inline) => {
+      if (!fileList?.length) return;
+      const newItems = fileList.map(file => ({
+        id: `u-${++uploadSeq.current}`,
+        file,
+        name: file.name,
+        size: file.size,
+        loaded: 0,
+        pct: 0,
+        status: 'uploading',
+        error: '',
+        targetSpace: space,
+        targetPath: path,
+      }));
+      setUploadQueue(prev => [...newItems, ...prev]);
+      if (inline) setShowInlineQueue(true);
+      newItems.forEach(item => {
+        uploadSingle(item);
+      });
+    },
+    [path, space, uploadSingle]
+  );
+
+  const handleRetryUpload = useCallback(
+    id => {
+      const target = uploadQueue.find(item => item.id === id);
+      if (target) uploadSingle(target);
+    },
+    [uploadQueue, uploadSingle]
+  );
+
+  async function op(body) {
+    const r = await post('/api/manage', body);
+    if (r.error) setToast(r.error);
+    refresh();
+    return r;
+  }
+
+  async function handleCreateFolder(name) {
+    setModalBusy(true);
+    setModalError('');
+    const r = await post('/api/manage', { action: 'mkdir', space, path, name });
+    setModalBusy(false);
+    if (r.error) {
+      setModalError(r.error);
+      return;
+    }
+    setCreateFolderOpen(false);
+    refresh();
+    setToast(`Created folder "${name}"`);
+  }
+
+  async function handleRename(newName) {
+    if (!renameTarget) return;
+    setModalBusy(true);
+    setModalError('');
+    const { key, folder } = renameTarget;
+    const to = key.slice(0, key.lastIndexOf('/') + 1) + newName;
+    const r = await post('/api/manage', { action: 'move', from: key, to, folder });
+    setModalBusy(false);
+    if (r.error) {
+      setModalError(r.error);
+      return;
+    }
+    setRenameTarget(null);
+    refresh();
+    setToast(`Renamed to "${newName}"`);
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    setModalBusy(true);
+    setModalError('');
+    const { key, folder } = deleteTarget;
+    const r = await post('/api/manage', { action: 'delete', key, folder });
+    setModalBusy(false);
+    if (r.error) {
+      setModalError(r.error);
+      return;
+    }
+    setDeleteTarget(null);
+    refresh();
+    setToast('Deleted permanently');
+  }
+
+  async function handleToggleVisibility(key, folder) {
+    const to = (space === 'public' ? 'private/' : 'public/') + key.split('/').slice(1).join('/');
+    const r = await op({ action: 'move', from: key, to, folder });
+    if (!r.error) {
+      setToast(space === 'public' ? 'Moved to private files' : 'Moved to public files');
+    }
+  }
+
+  async function handleCopyLink(key) {
+    const pub = key.startsWith('public/');
+    try {
+      const link = pub
+        ? `${location.origin}/f/${encodeURI(key)}?inline`
+        : (await post('/api/manage', { action: 'share', key })).link;
+      if (!link) {
+        setToast('Could not generate share link');
+        return;
+      }
+      await navigator.clipboard.writeText(link);
+      setToast(pub ? 'Public link copied' : 'Link copied, valid for 24 hours');
+    } catch {
+      setToast('Could not copy link to clipboard');
+    }
+  }
+
+  function handleDropOnFolder(folder) {
+    if (drag) {
+      const dest = joinKey(space, path, folder, drag.key.split('/').pop());
+      if (dest !== drag.key) {
+        op({ action: 'move', from: drag.key, to: dest, folder: drag.folder });
+      }
+    }
+    setDrag(null);
+    setHotFolder(null);
+  }
+
+  const itemCount = data.folders.length + data.files.length;
+  const currentDest = `/${joinKey(space, path)}`;
+
   return (
-    <div className="app"
-      onDragOver={e => { if (authed && !drag) e.preventDefault(); }}
-      onDrop={e => { if (authed && !drag && e.dataTransfer.files.length) { e.preventDefault(); upload([...e.dataTransfer.files]); } }}>
-      <aside>
-        <h1>Files</h1>
-        <button className={'nav' + (space === 'public' ? ' on' : '')} onClick={() => go('public')}><Svg n="globe" />Public files</button>
-        <button className={'nav' + (space === 'private' ? ' on' : '')} onClick={() => (authed ? go('private') : (setMsg(''), setAsking(true)))}><Svg n="lock" />Private files</button>
-        {authed && <button className="nav out" onClick={signOut}><Svg n="out" />Log out</button>}
-      </aside>
+    <div
+      className={`shell ${externalDrag ? 'workspace-drag-active' : ''}`}
+      onDragEnter={e => {
+        if (!authed || drag) return;
+        if (e.dataTransfer?.types?.includes('Files')) {
+          dragDepth.current += 1;
+          setExternalDrag(true);
+        }
+      }}
+      onDragOver={e => {
+        if (authed && !drag && e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+        }
+      }}
+      onDragLeave={() => {
+        if (!authed || drag) return;
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setExternalDrag(false);
+      }}
+      onDrop={e => {
+        dragDepth.current = 0;
+        setExternalDrag(false);
+        if (authed && !drag && e.dataTransfer?.files?.length) {
+          e.preventDefault();
+          enqueueFiles([...e.dataTransfer.files], true);
+        }
+      }}
+    >
+      <Sidebar
+        space={space}
+        authed={authed}
+        dark={dark}
+        onToggleTheme={toggleTheme}
+        onSelectSpace={handleSelectSpace}
+        onLogout={handleSignOut}
+      />
 
-      <main>
-        <section className="tracker">
-          <div className="big">
-            <strong>{fmt(used)}</strong><span>of 10 GB used</span>
-            {used > LIMIT * 0.8 && <span className="warn">Almost full</span>}
+      <MobileHeader
+        space={space}
+        authed={authed}
+        dark={dark}
+        onToggleTheme={toggleTheme}
+        onSelectSpace={handleSelectSpace}
+        onLogout={handleSignOut}
+      />
+
+      <main className="workspace">
+        <WorkspaceHeader
+          space={space}
+          path={path}
+          q={q}
+          onNavigate={nextPath => {
+            setPath(nextPath);
+            setQ('');
+          }}
+        />
+
+        <StorageTracker usage={usage} />
+
+        <FileToolbar
+          space={space}
+          q={q}
+          onSearchChange={setQ}
+          authed={authed}
+          itemCount={itemCount}
+          onOpenCreateFolder={() => {
+            setModalError('');
+            setCreateFolderOpen(true);
+          }}
+          onOpenUpload={() => setUploadModalOpen(true)}
+        />
+
+        {authed && itemCount > 0 && (
+          <div className={`dropzone-banner ${externalDrag ? 'hot' : ''}`}>
+            <div className="dropzone-banner-left">
+              <CloudUploadIcon size={20} />
+              <span className="t-body-sm">
+                Drop files here to upload to{' '}
+                <span className="t-mono-sm" style={{ color: 'var(--ink)' }}>{currentDest}</span>
+                , or drag items onto a folder to move them.
+              </span>
+            </div>
+            <span className="t-mono-sm" style={{ flexShrink: 0 }}>Max 10 GB</span>
           </div>
-          <div className="meter" role="img" aria-label={`${fmt(used)} of 10 GB used`}>
-            {CATS.map(([k, , c]) => usage.types?.[k] ? <i key={k} style={{ width: `${Math.max((usage.types[k] / LIMIT) * 100, 0.8)}%`, background: c }} /> : null)}
-          </div>
-          <ul className="legend">
-            {CATS.map(([k, l, c]) => usage.types?.[k] ? <li key={k}><b style={{ background: c }} />{l}<em>{fmt(usage.types[k])}</em></li> : null)}
-          </ul>
-        </section>
-
-        <div className="bar">
-          <label className="search"><Svg n="search" />
-            <input placeholder={`Search ${space} files`} value={q} onChange={e => setQ(e.target.value)} aria-label="Search files" />
-          </label>
-          {authed && <>
-            <label className="btn primary"><Svg n="upload" />Upload<input type="file" multiple hidden onChange={e => { upload([...e.target.files]); e.target.value = ''; }} /></label>
-            <button onClick={mkdir}><Svg n="plus" />New folder</button>
-          </>}
-        </div>
-
-        <nav className="crumbs">
-          <a onClick={() => { setPath(''); setQ(''); }}>{space === 'public' ? 'Public files' : 'Private files'}</a>
-          {crumbs.map((c, i) => <span key={i}> / <a onClick={() => setPath(crumbs.slice(0, i + 1).join('/'))}>{c}</a></span>)}
-          {q && <span> / results for "{q}"</span>}
-        </nav>
-
-        <table>
-          <thead><tr><th>Name</th><th>Size</th><th className="date">Modified</th><th></th></tr></thead>
-          <tbody>
-            {data.folders.map(f => (
-              <tr key={'d' + f} className={'row' + (hot === f ? ' hot' : '')} draggable={authed}
-                  onDragStart={() => setDrag({ key: join(space, path, f), folder: true })} onDragEnd={() => { setDrag(null); setHot(null); }}
-                  onDragOver={e => { if (drag) { e.preventDefault(); setHot(f); } }} onDragLeave={() => setHot(null)}
-                  onDrop={e => { e.preventDefault(); drop(f); }}>
-                <td><a className="name" onClick={() => { setPath(join(path, f)); setQ(''); }}><FolderIcon />{f}</a></td>
-                <td className="size">-</td><td className="date"></td>
-                {acts(join(space, path, f), true)}
-              </tr>
-            ))}
-            {data.files.map(f => (
-              <tr key={f.key} className="row" draggable={authed}
-                  onDragStart={() => setDrag({ key: f.key, folder: false })} onDragEnd={() => { setDrag(null); setHot(null); }}>
-                <td><a className="name" href={`/f/${encodeURI(f.key)}?inline`} target="_blank" rel="noreferrer"><FileIcon name={f.name} />{f.name}</a></td>
-                <td className="size">{fmt(f.size)}</td>
-                <td className="date">{new Date(f.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</td>
-                {acts(f.key, false)}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!data.files.length && !data.folders.length && (
-          <p className="empty">{q ? 'No matches.' : authed ? 'Nothing here yet. Upload files or create a folder.' : 'No public files yet.'}</p>
         )}
+
+        {showInlineQueue && uploadQueue.length > 0 && (
+          <UploadQueue
+            items={uploadQueue}
+            onRetry={handleRetryUpload}
+            onDismiss={() => {
+              setShowInlineQueue(false);
+              setUploadQueue(prev => prev.filter(i => i.status === 'uploading'));
+            }}
+          />
+        )}
+
+        <FileTable
+          space={space}
+          path={path}
+          q={q}
+          folders={data.folders}
+          files={data.files}
+          authed={authed}
+          drag={drag}
+          hotFolder={hotFolder}
+          onOpenFolder={folderName => {
+            setPath(joinKey(path, folderName));
+            setQ('');
+          }}
+          onSetDrag={setDrag}
+          onSetHotFolder={setHotFolder}
+          onDropOnFolder={handleDropOnFolder}
+          onCopyLink={handleCopyLink}
+          onRename={(key, folder) => {
+            setModalError('');
+            setRenameTarget({ key, folder });
+          }}
+          onToggleVisibility={handleToggleVisibility}
+          onDelete={(key, folder) => {
+            setModalError('');
+            setDeleteTarget({ key, folder });
+          }}
+          onClearSearch={() => setQ('')}
+          onOpenCreateFolder={() => {
+            setModalError('');
+            setCreateFolderOpen(true);
+          }}
+          onOpenUpload={() => setUploadModalOpen(true)}
+        />
+
+        <FileCardList
+          space={space}
+          path={path}
+          q={q}
+          folders={data.folders}
+          files={data.files}
+          authed={authed}
+          onOpenFolder={folderName => {
+            setPath(joinKey(path, folderName));
+            setQ('');
+          }}
+          onCopyLink={handleCopyLink}
+          onRename={(key, folder) => {
+            setModalError('');
+            setRenameTarget({ key, folder });
+          }}
+          onToggleVisibility={handleToggleVisibility}
+          onDelete={(key, folder) => {
+            setModalError('');
+            setDeleteTarget({ key, folder });
+          }}
+        />
       </main>
 
-      {msg && !asking && <div className="msg" role="status">{msg}</div>}
-      {asking && (
-        <div className="modal" onClick={() => setAsking(false)}>
-          <form onClick={e => e.stopPropagation()} onSubmit={signIn}>
-            <h2>Private files</h2>
-            <input name="p" type="password" placeholder="Password" autoFocus />
-            <button className="primary" style={{ justifyContent: 'center' }}>Unlock</button>
-            {msg && <p className="err">{msg}</p>}
-          </form>
-        </div>
+      <Toast message={toast} />
+
+      {loginOpen && (
+        <PrivateLoginModal
+          error={loginError}
+          busy={loginBusy}
+          onSubmit={handleSignIn}
+          onClose={() => {
+            setLoginOpen(false);
+            setLoginError('');
+          }}
+        />
+      )}
+
+      {uploadModalOpen && (
+        <UploadModal
+          space={space}
+          path={path}
+          items={uploadQueue}
+          onFilesSelected={files => enqueueFiles(files, false)}
+          onRetry={handleRetryUpload}
+          onClearDone={() => setUploadQueue(prev => prev.filter(i => i.status !== 'done'))}
+          onClose={() => setUploadModalOpen(false)}
+        />
+      )}
+
+      {createFolderOpen && (
+        <CreateFolderModal
+          space={space}
+          path={path}
+          busy={modalBusy}
+          error={modalError}
+          onSubmit={handleCreateFolder}
+          onClose={() => {
+            setCreateFolderOpen(false);
+            setModalError('');
+          }}
+        />
+      )}
+
+      {renameTarget && (
+        <RenameModal
+          target={renameTarget}
+          busy={modalBusy}
+          error={modalError}
+          onSubmit={handleRename}
+          onClose={() => {
+            setRenameTarget(null);
+            setModalError('');
+          }}
+        />
+      )}
+
+      {deleteTarget && (
+        <DeleteConfirmationModal
+          target={deleteTarget}
+          busy={modalBusy}
+          error={modalError}
+          onConfirm={handleDelete}
+          onClose={() => {
+            setDeleteTarget(null);
+            setModalError('');
+          }}
+        />
       )}
     </div>
   );
