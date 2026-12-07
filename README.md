@@ -1,197 +1,121 @@
-# Personal Server
+# Personal Archive
 
-A private and public file-management dashboard built with Next.js and Backblaze B2. It supports uploads, folders, search, file sharing, usage tracking, and password-protected private storage.
+A self-hosted file manager for one person. Files sit in a private Backblaze B2 bucket, and a small Next.js app on Vercel handles login, folders, search, sharing and previews. Anyone can browse the public folder. Only the owner sees the rest.
 
-**Live demo:** https://personal-server-five.vercel.app
+Live: https://files.dinesh8778.dpdns.org
 
-## Features
+## What it does
 
-- Public and password-protected private file areas
-- Direct browser uploads to Backblaze B2
-- Folder creation, navigation, renaming, moving, and deletion
-- Recursive search
-- Public file download links
-- 24-hour private file sharing links
-- Drag-and-drop uploads and folder moves
-- Storage usage and file-type breakdown
-- Responsive file browser interface
-- Server-side signed session cookies
+- Browse, search and download public files without an account.
+- Log in with one password to open the private space and manage everything.
+- Create folders, rename or delete items, and drag them into other folders.
+- Move any file or folder between the public and private spaces.
+- Upload with the button or by dropping files on the page. Uploads go from the browser straight to B2.
+- Copy a permanent link for a public file, or a link that expires after 24 hours for a private one.
+- See a storage meter at the top of every page, split by file type.
+- Preview files in the browser, read-only: images, PDF, audio, video, Word (.docx), Excel (.xlsx), plain text and source code.
 
-## Tech Stack
+## How it works
 
-- Next.js 15 with the App Router
-- React 19
-- Backblaze B2 S3-compatible API
-- AWS SDK for JavaScript v3
-- Web Crypto API
-- Vercel-compatible deployment
+The bucket is never public, and the browser never sees the B2 credentials. To upload, the server checks your login cookie and signs a PUT URL that lasts 10 minutes. The browser sends the file to that URL.
 
-## Project Structure
+Downloads go through one route, `/f/<key>`. For a public file it redirects to a signed URL that lasts 60 seconds. For a private file it requires either the login cookie or a share token. A share token is a string holding the file key and an expiry time, signed with HMAC, so it can't be altered.
 
-```text
-app/
-├── api/
-│   ├── list/          # Browse and search files
-│   ├── login/         # Dashboard authentication
-│   ├── logout/        # Session removal
-│   ├── manage/        # Rename, move, delete, and share
-│   ├── me/            # Authentication status
-│   ├── upload-url/    # Generate signed upload URLs
-│   └── usage/         # Calculate storage usage
-├── f/[...key]/        # Download and private sharing routes
-├── page.js            # File-manager interface
-├── layout.js          # Root layout
-└── globals.css        # Application styles
+Folders don't exist in B2. They are key prefixes such as `public/photos/` and `private/cv/`. An empty folder is kept alive by a zero-byte `.keep` object. Renaming and moving copy the object to its new key and delete the old one.
 
-lib/
-├── auth.js            # HMAC signing and verification
-├── b2.js              # Backblaze S3 client configuration
-├── ops.js             # Bucket key operations
-├── session.js         # Session authentication
-└── types.js           # File type and category detection
-```
+Login is a single password. Only its scrypt hash is stored, in an environment variable. The session cookie is HMAC-signed, HttpOnly and lasts 7 days. There is no database.
 
-## Prerequisites
+## Stack
 
-- Node.js 18 or newer
-- A Backblaze B2 account
-- A Backblaze B2 bucket
-- A Backblaze application key with access to that bucket
+Next.js 15 (App Router), React 19, the AWS SDK v3 pointed at B2's S3-compatible API, `docx-preview` and `read-excel-file` for previews, hosted on Vercel.
 
-## Backblaze B2 Setup
+## Setup
 
-1. Create a B2 bucket.
-2. Choose a region and record its region code, such as `us-west-004`.
-3. Create an application key for the bucket.
-4. Configure CORS for browser uploads:
+### 1. Backblaze B2
 
-```json
-[
-  {
-    "corsRuleName": "fileServer",
-    "allowedOrigins": ["*"],
-    "allowedHeaders": ["*"],
-    "allowedOperations": ["s3_put", "s3_get", "s3_head"],
-    "exposeHeaders": ["ETag"],
-    "maxAgeSeconds": 3600
-  }
-]
-```
+Create a private bucket. Create an application key limited to that bucket with read and write access, and note the key ID, the key, the bucket name, and the S3 endpoint (for example `s3.us-east-005.backblazeb2.com`). The region is the middle part of the endpoint (`us-east-005`).
 
-For production, replace `"*"` with the exact application domain.
+### 2. CORS for browser uploads
 
-## Local Development
+The console's built-in CORS options did not cover uploads in my setup, so set the rule with the B2 command line tool. The key you authorize with needs the `writeBuckets` permission.
 
 ```bash
-git clone https://github.com/Dinesh8778/personal-server.git
-cd personal-server
-npm install
-cp .env.example .env.local
-npm run dev
+b2 account authorize
+b2 bucket update --cors-rules '[{"corsRuleName":"archive","allowedOrigins":["*"],"allowedHeaders":["*"],"allowedOperations":["s3_put","s3_get","s3_head"],"exposeHeaders":["ETag"],"maxAgeSeconds":3600}]' YOUR_BUCKET allPrivate
 ```
 
-Open `http://localhost:3000`.
+On Windows Command Prompt, escape the inner double quotes with backslashes. The `*` origin is acceptable here because every request still needs a signed URL.
 
-## Environment Variables
+### 3. Environment variables
 
-Create `.env.local` using `.env.example`:
+Copy `.env.example` to `.env.local` and fill it in:
 
-```dotenv
+```
 B2_KEY_ID=
 B2_APPLICATION_KEY=
 B2_BUCKET=
-B2_ENDPOINT=
+B2_ENDPOINT=            # host only, no https://
 B2_REGION=
 DASHBOARD_PASSWORD_HASH=
 SESSION_SECRET=
 ```
 
-### Variable Reference
-
-| Variable | Description |
-|---|---|
-| `B2_KEY_ID` | Backblaze application key ID |
-| `B2_APPLICATION_KEY` | Backblaze application key secret |
-| `B2_BUCKET` | Backblaze bucket name |
-| `B2_ENDPOINT` | S3 endpoint hostname, without protocol |
-| `B2_REGION` | Backblaze region code |
-| `DASHBOARD_PASSWORD_HASH` | Scrypt password hash in `salt:hash` format |
-| `SESSION_SECRET` | Long random secret for signing session tokens |
-
-`B2_ENDPOINT` should resemble:
-
-```text
-s3.us-west-004.backblazeb2.com
-```
-
-Do not include `https://`.
-
-## Create the Dashboard Password
-
-Generate a Scrypt password hash with Node.js:
+Generate the password hash and the session secret:
 
 ```bash
-node -e "const c=require('crypto');const s=c.randomBytes(16).toString('hex');const h=c.scryptSync(process.argv[1],s,64).toString('hex');console.log(s+':'+h)" 'YOUR_PASSWORD'
+node -e "const c=require('crypto');const s=c.randomBytes(16).toString('hex');console.log(s+':'+c.scryptSync(process.argv[1],s,64).toString('hex'))" "your-password"
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-Set the output as `DASHBOARD_PASSWORD_HASH`.
-
-For example:
-
-```dotenv
-DASHBOARD_PASSWORD_HASH=salt-value:hexadecimal-password-hash
-SESSION_SECRET=replace-with-a-long-random-secret
-```
-
-## Production Build
+### 4. Run it
 
 ```bash
-npm run build
-npm start
+npm install
+npm run dev
 ```
 
-## Deployment
+Open http://localhost:3000.
 
-The application can be deployed directly to Vercel or another Next.js-compatible platform.
+### 5. Deploy
 
-Add all variables from `.env.example` to the deployment environment.
+Push the repository to GitHub, import it in Vercel, and add the same seven variables before the first deploy. For a custom subdomain, add it under the project's Domains settings and create the CNAME record Vercel shows at your DNS provider. Changing an environment variable later needs a redeploy.
 
-For Vercel:
+## Project layout
 
-```bash
-npx vercel
+```
+app/
+  page.js            file manager UI
+  Viewer.js          read-only preview
+  f/[...key]/        download and share-link route
+  api/
+    login, logout, me
+    list             folder listing and search
+    usage            storage totals by type
+    upload-url       signed upload URLs
+    manage           create folder, move, rename, delete, share
+lib/
+  auth.js            signed tokens (Web Crypto)
+  session.js         login check for route handlers
+  b2.js              S3 client
+  ops.js             listing, move, path cleaning
+  types.js           icon labels and usage categories
+  viewKind.js        which files can be previewed
 ```
 
-After deployment:
+## Limits and things to know
 
-1. Add the deployment domain to the Backblaze CORS configuration.
-2. Configure all environment variables.
-3. Redeploy the application.
-4. Sign in using the configured dashboard password.
+- The free B2 tier covers 10 GB of storage, and downloads are free up to a multiple of what you store. Check Backblaze's current pricing before relying on it.
+- Uploading a file with the same name in the same folder replaces the old one.
+- File names are cleaned: anything other than letters, digits, dots, dashes and spaces becomes an underscore.
+- A share link can't be cancelled on its own. Changing `SESSION_SECRET` invalidates all of them and logs everyone out.
+- Moving or deleting a large folder works object by object and can hit the 60-second function limit on Vercel.
+- The usage meter lists the whole bucket (cached for 30 seconds). That is fine for a personal archive and slow for tens of thousands of files.
+- Visitors can see the total storage used and its split by file type, including private files, but never names or paths.
+- `.doc`, `.xls`, PowerPoint files and archives can't be previewed and download instead.
+- There is one owner account. Multiple users and per-file permissions are not supported.
 
-## Object Layout
+Never commit `.env.local`. It holds the B2 key.
 
-Files are stored under one of two prefixes:
+## Author
 
-```text
-public/...
-private/...
-```
-
-Public files can be downloaded or opened directly. Private files require an authenticated dashboard session or a valid signed sharing link.
-
-Empty folders are represented using a `.keep` object and are hidden from normal file listings.
-
-## Security
-
-- Private content requires a signed authenticated session.
-- Passwords are verified with Scrypt and timing-safe comparison.
-- Sessions are signed using HMAC-SHA256.
-- Session cookies use `HttpOnly`, `Secure`, and `SameSite=Lax`.
-- Private sharing links expire after 24 hours by default.
-- Object keys are sanitized before S3 operations.
-- S3 credentials remain on the server.
-
-## License
-
-No license is currently specified. All rights remain with the repository owner unless a license is added.
+Dinesh Kumar, https://github.com/Dinesh8778
