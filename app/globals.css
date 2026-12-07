@@ -1,5 +1,8 @@
 :root {
   /* Fonts */
+  --font-manrope: 'Manrope Variable', system-ui, sans-serif;
+  --font-inter: 'Inter Variable', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   --font-headline: var(--font-manrope), "Manrope", system-ui, -apple-system, sans-serif;
   --font-body: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif;
   --font-mono-stack: var(--font-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
