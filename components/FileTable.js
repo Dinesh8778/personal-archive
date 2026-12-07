@@ -16,6 +16,7 @@ export default function FileTable({
   onSetDrag,
   onSetHotFolder,
   onDropOnFolder,
+  onView,
   onCopyLink,
   onRename,
   onToggleVisibility,
@@ -136,6 +137,7 @@ export default function FileTable({
               space={space}
               q={q}
               authed={authed}
+              onView={onView}
               onCopyLink={onCopyLink}
               onDragStart={() => onSetDrag({ key: f.key, folder: false })}
               onDragEnd={() => {

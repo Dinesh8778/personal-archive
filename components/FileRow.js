@@ -1,5 +1,6 @@
 'use client';
 import { fmtBytes, fmtDate } from '@/lib/format';
+import { viewKind } from '@/lib/viewKind';
 import ContextMenu from './ContextMenu';
 import FileIcon, { FolderBadge, HighlightText, splitSearchPath } from './FileIcon';
 import { DownloadIcon, LinkIcon } from './Icons';
@@ -89,6 +90,7 @@ export function FileRow({
   space,
   q,
   authed,
+  onView,
   onCopyLink,
   onDragStart,
   onDragEnd,
@@ -99,6 +101,7 @@ export function FileRow({
   const { displayName, parentPath } = q
     ? splitSearchPath(file.name, space)
     : { displayName: file.name, parentPath: null };
+  const previewable = !!viewKind(displayName);
 
   return (
     <tr
@@ -108,9 +111,13 @@ export function FileRow({
     >
       <td>
         <a
-          href={`/f/${encodeURI(file.key)}?inline`}
-          target="_blank"
-          rel="noreferrer"
+          href={previewable ? `/f/${encodeURI(file.key)}?inline` : `/f/${encodeURI(file.key)}`}
+          onClick={e => {
+            if (previewable) {
+              e.preventDefault();
+              onView({ ...file, name: displayName });
+            }
+          }}
           className="row-name-cell"
         >
           <FileIcon name={displayName} />

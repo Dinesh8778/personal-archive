@@ -1,0 +1,15 @@
+.viewer { position:fixed; inset:0; z-index:55; display:flex; flex-direction:column; background:var(--surface, #FFFFFF); color:var(--ink, #20231F); }
+.vhead { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--border, #E7E7E1); background:var(--surface, #FFFFFF); }
+.vhead .ttl { flex:1; min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.vhead a, .vhead button { font:inherit; color:inherit; background:transparent; border:1px solid var(--border, #E7E7E1); border-radius:var(--r-md, 8px); padding:6px 14px; cursor:pointer; text-decoration:none; font-size:14px; }
+.vhead a:hover, .vhead button:hover { background:var(--hover, #F0F0EB); }
+.vbody { flex:1; min-height:0; overflow:auto; display:flex; justify-content:center; align-items:flex-start; padding:16px; background:var(--bg, #F7F7F4); }
+.vbody.pdf { padding:0; align-items:stretch; }
+.vbody img, .vbody video { max-width:100%; max-height:100%; margin:auto; }
+.vbody audio { margin:auto; width:min(520px, 100%); }
+.vbody iframe { width:100%; height:100%; border:0; background:#fff; }
+.vbody pre { width:100%; max-width:960px; margin:0; padding:16px; white-space:pre-wrap; word-break:break-word; font:13px/1.55 var(--font-mono-stack, ui-monospace, Consolas, monospace); background:var(--surface, #FFFFFF); border:1px solid var(--border, #E7E7E1); border-radius:var(--r-xl, 12px); }
+.vbody .docx-host { max-width:100%; overflow:auto; }
+.vbody .sheet { border-collapse:collapse; background:var(--surface, #FFFFFF); font-size:13px; }
+.vbody .sheet td { border:1px solid var(--border, #E7E7E1); padding:4px 8px; white-space:nowrap; }
+.vbody .note { color:var(--ink-muted, #5B5F5B); margin:auto; }

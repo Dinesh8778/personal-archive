@@ -16,6 +16,7 @@ import UploadModal from '@/components/UploadModal';
 import UploadQueue from '@/components/UploadQueue';
 import WorkspaceHeader from '@/components/WorkspaceHeader';
 import { joinKey } from '@/lib/format';
+import Viewer from './Viewer';
 
 const post = (url, body) =>
   fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json().catch(() => ({})));
@@ -29,6 +30,7 @@ export default function Files() {
   const [data, setData] = useState({ files: [], folders: [] });
   const [usage, setUsage] = useState({});
   const [toast, setToast] = useState('');
+  const [view, setView] = useState(null);
 
   // Drag state: internal row drag vs external file drop
   const [drag, setDrag] = useState(null);
@@ -459,6 +461,7 @@ export default function Files() {
           onSetDrag={setDrag}
           onSetHotFolder={setHotFolder}
           onDropOnFolder={handleDropOnFolder}
+          onView={setView}
           onCopyLink={handleCopyLink}
           onRename={(key, folder) => {
             setModalError('');
@@ -488,6 +491,7 @@ export default function Files() {
             setPath(joinKey(path, folderName));
             setQ('');
           }}
+          onView={setView}
           onCopyLink={handleCopyLink}
           onRename={(key, folder) => {
             setModalError('');
@@ -566,6 +570,8 @@ export default function Files() {
           }}
         />
       )}
+
+      {view && <Viewer file={view} onClose={() => setView(null)} />}
     </div>
   );
 }

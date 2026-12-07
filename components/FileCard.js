@@ -1,5 +1,6 @@
 'use client';
 import { fmtBytes, fmtDate, joinKey } from '@/lib/format';
+import { viewKind } from '@/lib/viewKind';
 import FileIcon, { FolderBadge, HighlightText, splitSearchPath } from './FileIcon';
 import { DownloadIcon, LinkIcon } from './Icons';
 
@@ -11,6 +12,7 @@ export default function FileCardList({
   files,
   authed,
   onOpenFolder,
+  onView,
   onCopyLink,
   onRename,
   onToggleVisibility,
@@ -65,13 +67,18 @@ export default function FileCardList({
         const { displayName, parentPath } = q
           ? splitSearchPath(f.name, space)
           : { displayName: f.name, parentPath: null };
+        const previewable = !!viewKind(displayName);
 
         return (
           <div key={'mf-' + f.key} className="mobile-card">
             <a
-              href={`/f/${encodeURI(f.key)}?inline`}
-              target="_blank"
-              rel="noreferrer"
+              href={previewable ? `/f/${encodeURI(f.key)}?inline` : `/f/${encodeURI(f.key)}`}
+              onClick={e => {
+                if (previewable) {
+                  e.preventDefault();
+                  onView({ ...f, name: displayName });
+                }
+              }}
               className="mobile-card-main"
             >
               <FileIcon name={displayName} size="lg" />
